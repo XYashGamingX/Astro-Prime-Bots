@@ -141,6 +141,18 @@ bot/
 
 ---
 
+## ✦ Repositories
+
+| Repository | Access | Licence |
+|---|---|---|
+| [Astro-Prime-Bots](https://github.com/XYashGamingX/Astro-Prime-Bots) | Public | Astro Prime Public Source License 1.1 |
+| [Astro-Prime-Bots-Private](https://github.com/XYashGamingX/Astro-Prime-Bots-Private) | Private | Not public |
+| [Astro-Prime-Website-Private](https://github.com/XYashGamingX/Astro-Prime-Website-Private) | Private | Not public |
+
+This public repository is under the Astro Prime Public Source License 1.1 (see [LICENSE](LICENSE)). You may view, study, copy, run, change and share this code with credit. You may not sell or paywall it, host it as a service for others, remove the Astro Prime branding, or claim that you made Astro Prime.
+
+---
+
 ## ✦ Emoji Sync
 
 When `EMOJI_SYNC=true`, the bot syncs application emojis on every startup:
