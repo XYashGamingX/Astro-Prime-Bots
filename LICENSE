@@ -1,0 +1,46 @@
+ASTRO PRIME PUBLIC SOURCE LICENSE
+Version 1.1 — 20 December 2026
+
+Copyright (c) 2026 Astro Prime (Astro Prime Developments, XYashGamingX)
+All rights reserved.
+
+This licence covers the Astro Prime public bot repository: the source code,
+the documentation, the assets and the branding in it.
+
+1. YOU MAY
+   - View, study and learn from this code.
+   - Copy it and run it for your own Discord servers.
+   - Change your copy for your own use.
+   - Share copies or changed copies with other people, if you keep this
+     licence, the copyright notice and the Astro Prime branding, and if you
+     say where the code came from.
+
+2. YOU MAY NOT
+   - Sell, rent, license or paywall this code or a changed copy.
+   - Run it as a paid or public service for other people.
+   - Remove or change this licence, the copyright notice, the
+     "Astro Prime" name, the links or any branding in the code.
+   - Say that you made Astro Prime, or use the Astro Prime name in a way
+     that says Astro Prime runs or supports your copy.
+   - Say that your copy is the official Astro Prime bot.
+
+3. PRIVATE PARTS
+   This public repository is a source release of the bot code. It does not
+   include the databases, the real data, the credentials, the environment
+   files or the private parts of Astro Prime. Those stay private and are
+   not covered by this licence.
+
+4. THIRD-PARTY PARTS
+   Parts of the bot come from open-source software under their own licences
+   (for example the MIT Licence). Those licences still apply to those parts.
+
+5. TERMINATION
+   If you break any rule in this licence, your permission to use this code
+   ends at once.
+
+6. NO WARRANTY
+   The software is given "as is". The author is not liable for any loss,
+   data loss, or damage caused by its use.
+
+Contact: https://astroprime.xnetsite.xyz
+Support: https://discord.gg/jzuRrDhVXR
