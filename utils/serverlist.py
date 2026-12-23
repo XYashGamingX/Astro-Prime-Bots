@@ -91,6 +91,19 @@ async def init_db() -> None:
             )
             """
         )
+        await db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS reminders (
+                guild_id INTEGER NOT NULL,
+                user_id TEXT NOT NULL,
+                bump INTEGER NOT NULL DEFAULT 0,
+                vote INTEGER NOT NULL DEFAULT 0,
+                last_bump_cycle INTEGER NOT NULL DEFAULT 0,
+                last_vote_cycle INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id)
+            )
+            """
+        )
         # Migration for databases created before the points column existed.
         cursor = await db.execute("PRAGMA table_info(servers)")
         cols = {r["name"] for r in await cursor.fetchall()}
@@ -259,6 +272,144 @@ async def list_servers(
         },
         "tags": tags,
     }
+
+
+async def top_voters(limit: int = 10) -> list[dict[str, Any]]:
+    """Users who voted for the most listed servers, most votes first."""
+    await init_db()
+    limit = max(1, min(int(limit or 10), 25))
+    async with _db() as db:
+        cursor = await db.execute(
+            "SELECT user_id, COUNT(*) AS votes, MAX(voted_at) AS last_voted_at "
+            "FROM votes GROUP BY user_id ORDER BY votes DESC, last_voted_at ASC LIMIT ?",
+            (limit,),
+        )
+        rows = await cursor.fetchall()
+    return [
+        {
+            "user_id": str(r["user_id"]),
+            "votes": int(r["votes"] or 0),
+            "last_voted_at": int(r["last_voted_at"] or 0),
+        }
+        for r in rows
+        if r["user_id"]
+    ]
+
+
+async def get_reminder(guild_id: int, user_id: str) -> dict[str, int]:
+    await init_db()
+    async with _db() as db:
+        cursor = await db.execute(
+            "SELECT bump, vote FROM reminders WHERE guild_id = ? AND user_id = ?",
+            (guild_id, str(user_id)),
+        )
+        row = await cursor.fetchone()
+    if not row:
+        return {"bump": 0, "vote": 0}
+    return {"bump": int(row["bump"] or 0), "vote": int(row["vote"] or 0)}
+
+
+async def set_reminder(guild_id: int, user_id: str, kind: str, enabled: bool) -> dict[str, int]:
+    """Turn a bump or vote DM reminder on or off for one user in one server."""
+    if kind not in ("bump", "vote"):
+        return await get_reminder(guild_id, user_id)
+    await init_db()
+    flag = 1 if enabled else 0
+    bump_flag = flag if kind == "bump" else 0
+    vote_flag = flag if kind == "vote" else 0
+    async with _db() as db:
+        await db.execute(
+            "INSERT INTO reminders (guild_id, user_id, bump, vote) VALUES (?, ?, ?, ?) "
+            f"ON CONFLICT(guild_id, user_id) DO UPDATE SET {kind} = excluded.{kind}",
+            (guild_id, str(user_id), bump_flag, vote_flag),
+        )
+        await db.commit()
+    return await get_reminder(guild_id, user_id)
+
+
+async def get_due_reminders(now: int) -> list[dict[str, Any]]:
+    """Reminders whose cooldown has ended and that were not sent for this cycle."""
+    await init_db()
+    due: list[dict[str, Any]] = []
+    async with _db() as db:
+        cursor = await db.execute(
+            """
+            SELECT r.guild_id, r.user_id, r.last_bump_cycle, s.name,
+                   MAX(b.bumped_at) AS last_bump
+            FROM reminders r
+            JOIN servers s ON s.guild_id = r.guild_id
+            JOIN bumps b ON b.guild_id = r.guild_id
+            WHERE r.bump = 1
+            GROUP BY r.guild_id, r.user_id
+            """
+        )
+        for row in await cursor.fetchall():
+            last_bump = int(row["last_bump"] or 0)
+            if (
+                last_bump
+                and now - last_bump >= BUMP_COOLDOWN
+                and int(row["last_bump_cycle"] or 0) < last_bump
+            ):
+                due.append(
+                    {
+                        "kind": "bump",
+                        "guild_id": int(row["guild_id"]),
+                        "user_id": str(row["user_id"]),
+                        "cycle": last_bump,
+                        "server_name": row["name"],
+                    }
+                )
+        cursor = await db.execute(
+            """
+            SELECT r.guild_id, r.user_id, r.last_vote_cycle, s.name, v.voted_at
+            FROM reminders r
+            JOIN servers s ON s.guild_id = r.guild_id
+            JOIN votes v ON v.guild_id = r.guild_id AND v.user_id = r.user_id
+            WHERE r.vote = 1
+            """
+        )
+        for row in await cursor.fetchall():
+            voted_at = int(row["voted_at"] or 0)
+            if (
+                voted_at
+                and now - voted_at >= VOTE_COOLDOWN
+                and int(row["last_vote_cycle"] or 0) < voted_at
+            ):
+                due.append(
+                    {
+                        "kind": "vote",
+                        "guild_id": int(row["guild_id"]),
+                        "user_id": str(row["user_id"]),
+                        "cycle": voted_at,
+                        "server_name": row["name"],
+                    }
+                )
+    return due
+
+
+async def mark_reminder_sent(guild_id: int, user_id: str, kind: str, cycle: int) -> None:
+    if kind not in ("bump", "vote"):
+        return
+    await init_db()
+    column = "last_bump_cycle" if kind == "bump" else "last_vote_cycle"
+    async with _db() as db:
+        await db.execute(
+            f"UPDATE reminders SET {column} = ? WHERE guild_id = ? AND user_id = ?",
+            (int(cycle), guild_id, str(user_id)),
+        )
+        await db.commit()
+
+
+async def disable_reminder(guild_id: int, user_id: str, kind: str) -> None:
+    if kind not in ("bump", "vote"):
+        return
+    await init_db()
+    async with _db() as db:
+        await db.execute(
+            f"UPDATE reminders SET {kind} = 0 WHERE guild_id = ? AND user_id = ?",
+            (guild_id, str(user_id)),
+        )
+        await db.commit()
 
 
 async def vote_server(guild_id: int, user_id: str) -> dict[str, Any]:

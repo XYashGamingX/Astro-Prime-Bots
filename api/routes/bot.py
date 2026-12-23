@@ -1,8 +1,13 @@
+import time
+
 from fastapi import APIRouter, Depends
 from api.dependencies import get_bot
 from api.schemas import BotInfo, BotStatus
 from typing import TYPE_CHECKING
 from utils.config import *
+
+# Process start time, used for the real bot uptime on the website.
+PROCESS_START = time.time()
 
 
 if TYPE_CHECKING:
@@ -21,7 +26,8 @@ async def get_status(bot: "astroprime" = Depends(get_bot)):
         latency=bot.latency * 1000,
         guild_count=len(bot.guilds),
         user_count=sum(g.member_count or 0 for g in bot.guilds),
-        shards=bot.shard_count
+        shards=bot.shard_count,
+        uptime_seconds=max(0, int(time.time() - PROCESS_START)),
     )
 
 @router.get("/info", response_model=BotInfo, summary="Get bot info", description="Returns general information about the bot including command count and user reach.")

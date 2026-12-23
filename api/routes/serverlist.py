@@ -11,6 +11,7 @@ from utils.serverlist import (
     get_server,
     list_servers,
     save_server,
+    top_voters,
     vote_server,
 )
 
@@ -19,6 +20,34 @@ router = APIRouter()
 
 class ActionBody(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=40)
+
+
+# Cached Discord names and avatars for the leaderboard (user_id -> info).
+_VOTER_CACHE: dict[int, dict[str, str | None]] = {}
+
+
+async def _voter_info(bot, user_id: str) -> dict[str, str | None]:
+    if not str(user_id).isdigit():
+        return {"name": f"User {str(user_id)[-4:]}", "avatar": None}
+    uid = int(user_id)
+    cached = _VOTER_CACHE.get(uid)
+    if cached is not None:
+        return cached
+    user = bot.get_user(uid)
+    if user is None:
+        try:
+            user = await run_on_bot_loop(bot, lambda: bot.fetch_user(uid))
+        except Exception:
+            user = None
+    if user is None:
+        # Do not cache failures: the next request can try again.
+        return {"name": f"User {str(uid)[-4:]}", "avatar": None}
+    info = {
+        "name": user.display_name,
+        "avatar": str(user.display_avatar.url) if user.display_avatar else None,
+    }
+    _VOTER_CACHE[uid] = info
+    return info
 
 
 class ListServerBody(BaseModel):
@@ -153,6 +182,16 @@ async def list_or_update_server(body: ListServerBody, bot=Depends(get_bot)):
         member_count=guild.member_count or 0,
     )
     return {"status": "ok", "server": data, "invite_url": invite["url"]}
+
+
+@router.get("/voters", summary="Top Server List voters")
+async def get_voters(limit: int = Query(10, ge=1, le=25), bot=Depends(get_bot)):
+    rows = await top_voters(limit)
+    voters = []
+    for row in rows:
+        info = await _voter_info(bot, str(row["user_id"]))
+        voters.append({**row, **info})
+    return {"voters": voters}
 
 
 @router.get("/servers/{guild_id}", summary="Get one Server List entry")

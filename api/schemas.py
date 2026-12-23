@@ -18,6 +18,7 @@ class BotStatus(BaseModel):
     guild_count: int
     user_count: int
     shards: Optional[int]
+    uptime_seconds: Optional[int] = None
 
 # --- Guild Schemas ---
 
