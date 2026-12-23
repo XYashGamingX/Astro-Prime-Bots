@@ -6,6 +6,8 @@ jishaku
 mcstatus
 asyncio
 discord-ext-menus
+PyNaCl>=1.5.0
+davey>=0.2.1
 aiohttp
 datetime
 flask
@@ -15,7 +17,7 @@ collection
 requests
 pathlib
 pymongo
-wavelink>=2.0.0
+wavelink>=3.0.0,<4
 httpx
 discord.ext-context
 tasksio
