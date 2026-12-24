@@ -31,15 +31,23 @@ Unlimited bandwidth, unlimited requests, free.
 """
 
 import os
+import re
 import time
+import hashlib
 import threading
 import subprocess
+import urllib.request
 
 # ── env vars ──────────────────────────────────────────────────────────────────
 TUNNEL_ENABLED = os.getenv("TUNNEL_ENABLED", "true").strip().lower() == "true"
 CF_TUNNEL_TOKEN = os.getenv("CF_TUNNEL_TOKEN", "").strip()   # token from Cloudflare dashboard
 CF_TUNNEL_URL   = os.getenv("CF_TUNNEL_URL", "").strip()     # e.g. https://api.yourdomain.com
 API_PORT        = int(os.getenv("API_PORT", "8000"))
+# Free Cloudflare quick tunnel (random trycloudflare.com URL) when no token is set.
+CF_QUICK_TUNNEL = os.getenv("CF_QUICK_TUNNEL", "true").strip().lower() != "false"
+# Shared key; its hash names the public topic where the quick URL is announced.
+DASHBOARD_API_KEY = os.getenv("DASHBOARD_API_KEY", "").strip()
+ANNOUNCE_BASE = os.getenv("TUNNEL_ANNOUNCE_URL", "https://ntfy.sh").strip().rstrip("/")
 
 # ── colours ───────────────────────────────────────────────────────────────────
 _CYAN   = "\033[36m"
@@ -243,12 +251,15 @@ def _run_tunnel(binary: str, token: str, port: int, public_url: str) -> None:
     ]
 
     first_run = True
+    last_note = 0.0
     while True:
-        if first_run:
-            print(f"{_CYAN}◈ Tunnel: connecting to Cloudflare…{_RESET}")
+        if first_run or time.time() - last_note > 300:
+            last_note = time.time()
+            if first_run:
+                print(f"{_CYAN}◈ Tunnel: connecting to Cloudflare…{_RESET}")
+            else:
+                print(f"{_YELLOW}◈ Tunnel: reconnecting…{_RESET}")
             first_run = False
-        else:
-            print(f"{_YELLOW}◈ Tunnel: reconnecting…{_RESET}")
 
         try:
             proc = subprocess.Popen(
@@ -289,7 +300,98 @@ def _run_tunnel(binary: str, token: str, port: int, public_url: str) -> None:
             print(f"{_RED}◈ Tunnel: unexpected error — {exc}{_RESET}")
             code = -1
 
-        print(f"{_YELLOW}◈ Tunnel: exited (code {code}), restarting in 5 s…{_RESET}")
+        if time.time() - last_note > 300:
+            print(f"{_YELLOW}◈ Tunnel: exited (code {code}), restarting in 5 s…{_RESET}")
+        time.sleep(5)
+
+
+def _discovery_topic() -> str:
+    """Public announcement topic, derived from the shared key (never printed)."""
+    if not DASHBOARD_API_KEY:
+        return ""
+    digest = hashlib.sha256(DASHBOARD_API_KEY.encode("utf-8")).hexdigest()[:24]
+    return f"ap-relay-{digest}"
+
+
+def _announce_url(url: str) -> None:
+    """Publish the quick tunnel URL so the website relay can find the bot."""
+    topic = _discovery_topic()
+    if not topic:
+        print(f"{_YELLOW}◈ Tunnel: DASHBOARD_API_KEY is not set — cannot share the quick URL.{_RESET}")
+        return
+    try:
+        req = urllib.request.Request(
+            f"{ANNOUNCE_BASE}/{topic}",
+            data=url.encode("utf-8"),
+            method="POST",
+            headers={"Title": "Astro Prime bot API", "Content-Type": "text/plain"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as res:
+            res.read()
+        print(f"{_GREEN}◈ Tunnel: shared the API URL with the website relay.{_RESET}")
+    except Exception as exc:
+        print(f"{_YELLOW}◈ Tunnel: could not share the URL ({exc}) — will retry.{_RESET}")
+
+
+def _announce_loop(url: str) -> None:
+    while True:
+        _announce_url(url)
+        time.sleep(900)
+
+
+def _net_probe() -> None:
+    """Show which outbound hosts this server can reach."""
+    import socket
+    targets = [
+        ("ntfy.sh", "ntfy.sh", 443),
+        ("github.com", "github.com", 443),
+        ("cloudflare edge", "region1.v2.argotunnel.com", 7844),
+    ]
+    for name, host, port in targets:
+        try:
+            with socket.create_connection((host, port), timeout=6):
+                print(f"{_CYAN}◈ Tunnel: network check {name}:{port} OK{_RESET}")
+        except OSError as exc:
+            print(f"{_YELLOW}◈ Tunnel: network check {name}:{port} FAILED — {exc}{_RESET}")
+
+
+def _run_quick_tunnel(binary: str, port: int) -> None:
+    """Free quick tunnel: random https://<id>.trycloudflare.com URL.
+    The URL is shared with the website on the announcement topic."""
+    cmd = [
+        binary,
+        "tunnel",
+        "--no-autoupdate",
+        "--protocol", "http2",
+        "--url", f"http://localhost:{port}",
+    ]
+    pattern = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+    last_url = ""
+    while True:
+        print(f"{_CYAN}◈ Tunnel: opening a free quick tunnel on port {port}…{_RESET}")
+        try:
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        except (FileNotFoundError, PermissionError) as exc:
+            print(f"{_RED}◈ Tunnel: failed to execute binary at '{binary}' — {exc}{_RESET}")
+            return
+
+        for line in proc.stdout:
+            line = line.rstrip()
+            if not line:
+                continue
+            low = line.lower()
+            found = pattern.search(line)
+            if found:
+                url = found.group(0)
+                if url != last_url:
+                    last_url = url
+                    print(f"{_GREEN}◈ Tunnel: API is live at  {url}{_RESET}")
+                    threading.Thread(target=_announce_loop, args=(url,), daemon=True).start()
+                continue
+            if any(k in low for k in ("error", "warn", "failed", "unable", "registered", "connection", "timeout")):
+                print(f"{_CYAN}  [cloudflared] {line}{_RESET}")
+        proc.wait()
+        print(f"{_YELLOW}◈ Tunnel: exited (code {proc.returncode}), restarting in 5 s…{_RESET}")
         time.sleep(5)
 
 
@@ -297,18 +399,23 @@ def start_tunnel() -> None:
     """
     Start the Cloudflare Tunnel in a background daemon thread.
     Called from astroprime.py after keep_alive().
+    With no CF_TUNNEL_TOKEN it opens a free quick tunnel and shares the URL.
     """
     if not TUNNEL_ENABLED:
         print(f"{_YELLOW}◈ Tunnel: disabled via TUNNEL_ENABLED=false{_RESET}")
         return
 
-    if not CF_TUNNEL_TOKEN:
+    # A real Cloudflare token is a long JWT that starts with "eyJ".
+    # Anything else (empty or a placeholder like "xxx_xxxx") is treated as unset.
+    token = CF_TUNNEL_TOKEN if CF_TUNNEL_TOKEN.startswith("eyJ") and len(CF_TUNNEL_TOKEN) > 40 else ""
+
+    if not token and not CF_QUICK_TUNNEL:
         print(
-            f"{_YELLOW}◈ Tunnel: CF_TUNNEL_TOKEN is not set — tunnel skipped.\n"
-            f"  Get your token from https://one.dash.cloudflare.com → Networks → Tunnels{_RESET}"
+            f"{_YELLOW}◈ Tunnel: CF_TUNNEL_TOKEN is not set and CF_QUICK_TUNNEL=false — tunnel skipped.{_RESET}"
         )
         return
 
+    _net_probe()
     binary = _get_binary()
     if not binary:
         print(
@@ -318,6 +425,10 @@ def start_tunnel() -> None:
         )
         return
 
-    print(f"{_CYAN}◈ Tunnel: cloudflared binary ready — starting tunnel on port {API_PORT}…{_RESET}")
-    t = threading.Thread(target=_run_tunnel, args=(binary, CF_TUNNEL_TOKEN, API_PORT, CF_TUNNEL_URL), daemon=True)
+    if token:
+        print(f"{_CYAN}◈ Tunnel: cloudflared binary ready — starting tunnel on port {API_PORT}…{_RESET}")
+        t = threading.Thread(target=_run_tunnel, args=(binary, token, API_PORT, CF_TUNNEL_URL), daemon=True)
+    else:
+        print(f"{_CYAN}◈ Tunnel: cloudflared binary ready — starting quick tunnel on port {API_PORT}…{_RESET}")
+        t = threading.Thread(target=_run_quick_tunnel, args=(binary, API_PORT), daemon=True)
     t.start()
