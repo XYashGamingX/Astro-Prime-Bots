@@ -52,7 +52,9 @@ async def _voter_info(bot, user_id: str) -> dict[str, str | None]:
 
 class ListServerBody(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=40)
-    guild_id: int
+    # Accept a string or a number. Discord ids are too large for a JavaScript
+    # number, so the website sends the id as a string.
+    guild_id: str | int
     description: str = Field(..., min_length=1, max_length=400)
     tags: str = Field("", max_length=200)
 
@@ -144,13 +146,18 @@ async def list_or_update_server(body: ListServerBody, bot=Depends(get_bot)):
     description = (body.description or "").strip()
     if len(description) < 10:
         raise HTTPException(status_code=400, detail="Write at least 10 characters so members know your server.")
-    if len(description) > 180:
-        raise HTTPException(status_code=400, detail="Keep the description at 180 characters or less.")
+    if len(description) > 320:
+        raise HTTPException(status_code=400, detail="Keep the description at 320 characters or less.")
 
-    guild = bot.get_guild(body.guild_id)
+    try:
+        guild_id = int(str(body.guild_id).strip())
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="Pick a server first.")
+
+    guild = bot.get_guild(guild_id)
     if guild is None:
         try:
-            guild = await run_on_bot_loop(bot, lambda: bot.fetch_guild(body.guild_id))
+            guild = await run_on_bot_loop(bot, lambda: bot.fetch_guild(guild_id))
         except Exception:
             guild = None
     if guild is None:
